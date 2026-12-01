@@ -5,9 +5,8 @@
 Students report items they've lost or found, drop a pin where it happened, and the
 app automatically suggests likely matches between lost and found reports.
 
-> CSCE 3444 — User Interface Design · University of North Texas · Fall 2026
+> CSCE 3444 — University of North Texas · Fall 2026
 > Team **"Find my"** (Group 5)
-> *Student project. Not an official UNT service. Sample listings are fictional.*
 
 ---
 
