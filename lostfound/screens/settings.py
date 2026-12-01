@@ -2,6 +2,8 @@
 Screen 11 — Settings / Profile.   Owner: whole team
 """
 
+from __future__ import annotations
+
 from html import escape
 
 import streamlit as st

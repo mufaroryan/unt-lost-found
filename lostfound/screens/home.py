@@ -5,6 +5,8 @@ Shows: a green header with live stats, quick actions, recent items on
 campus, and a map + chart of campus activity.
 """
 
+from __future__ import annotations
+
 from datetime import date, datetime, timedelta
 from html import escape
 
@@ -12,9 +14,9 @@ import pandas as pd   # comes with Streamlit; used for the map and chart data
 import streamlit as st
 
 from .. import db
-from ..data import CAMPUS_LOCATIONS, CATEGORIES
+from ..data import CATEGORIES
 from ..state import current_user, go, matches_for, my_reports
-from ..ui import GREEN, item_card
+from ..ui import GREEN, item_card, report_map
 
 
 def greeting() -> str:
@@ -61,19 +63,11 @@ def live_header() -> None:
 
 
 def campus_map(reports) -> None:
-    """One dot per active report: red = lost, blue = found."""
-    rows = []
-    for report in reports:
-        if report.location in CAMPUS_LOCATIONS:
-            lat, lon = CAMPUS_LOCATIONS[report.location]
-            rows.append({"lat": lat, "lon": lon,
-                         "color": "#DC2626" if report.kind == "Lost" else "#1D4ED8"})
-    if not rows:
-        st.caption("No items with a campus location yet.")
-        return
-    st.map(pd.DataFrame(rows), latitude="lat", longitude="lon", color="color",
-           size=18, zoom=15)
-    st.caption("🔴 Lost   🔵 Found  ·  pin positions are approximate")
+    """Small map of active reports (exact pins where people dropped them)."""
+    if report_map(reports):
+        st.caption("🔴 Lost   🔵 Found  ·  unpinned items shown at their building")
+    else:
+        st.caption("No items with a location yet.")
 
 
 def category_chart(reports) -> None:
@@ -123,4 +117,3 @@ def render() -> None:
         campus_map(active)
     with chart_tab:
         category_chart(db.all_reports())
-

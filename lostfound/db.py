@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS reports (
     owner       TEXT NOT NULL,
     status      TEXT DEFAULT 'Active',
     photo       BLOB,               -- the image file's bytes (or NULL)
+    lat         REAL,               -- exact pin (or NULL)
+    lon         REAL,
     created_at  TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -94,6 +96,11 @@ def init_db() -> None:
     """Create the tables if needed. On the very first run, add demo data."""
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # Databases made by an older version have no lat/lon columns: add them.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(reports)")}
+        for column in ("lat", "lon"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE reports ADD COLUMN {column} REAL")
         is_empty = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
     if is_empty:
         create_user(DEMO_NAME, DEMO_EMAIL, DEMO_PASSWORD)
@@ -152,7 +159,7 @@ def row_to_report(row: sqlite3.Row) -> Report:
         description=row["description"], location=row["location"],
         when=date.fromisoformat(row["when_date"]), spot=row["spot"] or "",
         time=row["time"] or "", owner=row["owner"], status=row["status"],
-        photo=row["photo"],
+        photo=row["photo"], lat=row["lat"], lon=row["lon"],
     )
 
 
@@ -177,11 +184,11 @@ def add_report(report: Report) -> Report:
             report.id = new_report_id()
         conn.execute(
             """INSERT INTO reports (id, name, kind, category, description, location, spot,
-                                    when_date, time, owner, status, photo)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                    when_date, time, owner, status, photo, lat, lon)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (report.id, report.name, report.kind, report.category, report.description,
              report.location, report.spot, report.when.isoformat(), report.time,
-             report.owner, report.status, report.photo),
+             report.owner, report.status, report.photo, report.lat, report.lon),
         )
     return report
 

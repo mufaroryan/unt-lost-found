@@ -6,6 +6,8 @@ If someone changes the matching rules by accident, these tests will fail
 and tell you exactly which rule broke.
 """
 
+from __future__ import annotations
+
 import os
 import tempfile
 import unittest
@@ -83,6 +85,44 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(data.search(reports, "zzzz"), [])
 
 
+class PinTests(unittest.TestCase):
+    WILLIS = data.CAMPUS_LOCATIONS["Willis Library"]
+
+    def test_distance(self):
+        self.assertEqual(data.distance_m(self.WILLIS, self.WILLIS), 0)
+        # 0.001 degrees of latitude is about 111 meters
+        d = data.distance_m((33.0, -97.0), (33.001, -97.0))
+        self.assertAlmostEqual(d, 111, delta=1)
+
+    def test_nearest_building(self):
+        self.assertEqual(data.nearest_building(33.21020, -97.14905), "Willis Library")
+        self.assertEqual(data.nearest_building(33.21210, -97.14670), "Sage Hall")
+        self.assertEqual(data.nearest_building(32.7767, -96.7970), data.OTHER_LOCATION)  # Dallas
+
+    def test_coords(self):
+        pinned = make_report("Lost", lat=33.21, lon=-97.15)
+        self.assertTrue(pinned.has_pin)
+        self.assertEqual(pinned.coords, (33.21, -97.15))
+        unpinned = make_report("Lost")
+        self.assertFalse(unpinned.has_pin)
+        self.assertEqual(unpinned.coords, self.WILLIS)       # falls back to the building
+        self.assertIsNone(make_report("Lost", location=data.OTHER_LOCATION).coords)
+
+    def test_close_pins_score_higher(self):
+        lost = make_report("Lost", lat=33.21000, lon=-97.15000)
+        near = make_report("Found", lat=33.21020, lon=-97.15000)   # about 22 m
+        far = make_report("Found", lat=33.21200, lon=-97.15000)    # about 222 m
+        self.assertGreater(data.match_score(lost, near), data.match_score(lost, far))
+        same_building = data.match_score(make_report("Lost"), make_report("Found"))
+        self.assertEqual(data.match_score(lost, near), same_building)   # full 25 place points
+
+    def test_pin_and_no_pin_falls_back_to_building(self):
+        lost = make_report("Lost", lat=33.21014, lon=-97.14901)
+        found = make_report("Found")                               # same building, no pin
+        same_building = data.match_score(make_report("Lost"), make_report("Found"))
+        self.assertEqual(data.match_score(lost, found), same_building)
+
+
 class DatabaseTests(unittest.TestCase):
     def setUp(self):
         # Use a throwaway database file so tests never touch the real one.
@@ -121,6 +161,23 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(db.get_report(report.id).status, "Resolved")
         db.delete_report(report.id)
         self.assertIsNone(db.get_report(report.id))
+
+    def test_pin_is_saved(self):
+        report = db.add_report(make_report("Found", id="PIN-1", owner="x@unt.edu",
+                                           lat=33.21012, lon=-97.15034))
+        saved = db.get_report(report.id)
+        self.assertEqual((saved.lat, saved.lon), (33.21012, -97.15034))
+
+    def test_old_database_gets_upgraded(self):
+        # A database from the earlier version had no lat/lon columns.
+        with db.connect() as conn:
+            conn.execute("DROP TABLE reports")
+            conn.execute("""CREATE TABLE reports (id TEXT PRIMARY KEY, name TEXT, kind TEXT,
+                category TEXT, description TEXT, location TEXT, spot TEXT, when_date TEXT,
+                time TEXT, owner TEXT, status TEXT, photo BLOB, created_at TEXT)""")
+        db.init_db()                                                # should add the columns
+        db.add_report(make_report("Lost", id="OLD-1", owner="x@unt.edu", lat=1.0, lon=2.0))
+        self.assertEqual(db.get_report("OLD-1").lat, 1.0)
 
     def test_hidden_matches(self):
         db.hide_match("a@unt.edu", "R1", "R2")

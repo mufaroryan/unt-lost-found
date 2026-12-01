@@ -11,9 +11,12 @@ escape(...). That stops someone typing HTML code into a report and breaking
 the page.
 """
 
+from __future__ import annotations
+
 import base64
 from html import escape
 
+import pandas as pd
 import streamlit as st
 
 from .data import Report
@@ -182,6 +185,29 @@ def item_card(report: Report, key: str, show_status: bool = False) -> None:
         )
         if st.button("View details", key=key):
             go("item_details", selected_id=report.id)
+
+
+LOST_COLOR = "#DC2626"    # red pins
+FOUND_COLOR = "#1D4ED8"   # blue pins
+
+
+def report_map(reports: list[Report], zoom: int = 15) -> bool:
+    """Draw reports as dots on a map: red = lost, blue = found.
+
+    Uses each report's exact pin, or its building if it has no pin.
+    Returns False (and draws nothing) if none of them has a location.
+    """
+    rows = []
+    for report in reports:
+        if report.coords:
+            lat, lon = report.coords
+            rows.append({"lat": lat, "lon": lon,
+                         "color": LOST_COLOR if report.kind == "Lost" else FOUND_COLOR})
+    if not rows:
+        return False
+    st.map(pd.DataFrame(rows), latitude="lat", longitude="lon", color="color",
+           size=12 if zoom >= 17 else 18, zoom=zoom)
+    return True
 
 
 def detail_rows(rows: list[tuple[str, str]]) -> None:

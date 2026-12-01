@@ -4,6 +4,8 @@ Screen 9 — My Reports.   Owner: Raul Karki
 Everything the logged-in user has reported, split into tabs.
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from ..state import go, my_reports

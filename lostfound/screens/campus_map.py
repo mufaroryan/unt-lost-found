@@ -1,16 +1,18 @@
 """
-Screen 12 — Campus Map.
+Screen 12 — Campus Map.   Owner: Mufaro
 
-A big map of every active report, a Lost/Found filter, and a list of the
-items at whichever building you pick.
+A big map of every active report (exact pins where people dropped them,
+otherwise the building), a Lost/Found filter, and a list of the items at
+whichever building you pick.
 """
 
-import pandas as pd
+from __future__ import annotations
+
 import streamlit as st
 
 from .. import db
-from ..data import CAMPUS_LOCATIONS
-from ..ui import empty_state, item_card, page_title
+from ..data import LOCATIONS
+from ..ui import empty_state, item_card, page_title, report_map
 
 
 def render() -> None:
@@ -21,25 +23,17 @@ def render() -> None:
     if kind != "All":
         reports = [r for r in reports if r.kind == kind]
 
-    # One dot per report: red = lost, blue = found
-    rows = []
-    for report in reports:
-        if report.location in CAMPUS_LOCATIONS:
-            lat, lon = CAMPUS_LOCATIONS[report.location]
-            rows.append({"lat": lat, "lon": lon,
-                         "color": "#DC2626" if report.kind == "Lost" else "#1D4ED8"})
-    if rows:
-        st.map(pd.DataFrame(rows), latitude="lat", longitude="lon",
-               color="color", size=20, zoom=15)
-        st.caption("🔴 Lost   🔵 Found  ·  pin positions are approximate")
+    if report_map(reports):
+        pinned = sum(r.has_pin for r in reports)
+        st.caption(f"🔴 Lost   🔵 Found  ·  {pinned} exact pin{'s' if pinned != 1 else ''}, "
+                   "the rest shown at their building")
     else:
         empty_state("🗺️", "No items to show")
 
     # Pick a building to see what's there
-    counts = {building: 0 for building in CAMPUS_LOCATIONS}
+    counts = {building: 0 for building in LOCATIONS}
     for report in reports:
-        if report.location in counts:
-            counts[report.location] += 1
+        counts[report.location] = counts.get(report.location, 0) + 1
     building = st.selectbox("Items at…", list(counts),
                             format_func=lambda b: f"{b} ({counts[b]})")
     here = [r for r in reports if r.location == building]

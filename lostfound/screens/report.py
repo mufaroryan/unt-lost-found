@@ -6,12 +6,16 @@ changes the wording. Flow: fill in -> check -> save to database
 -> Confirmation screen.
 """
 
+from __future__ import annotations
+
 from datetime import date
 
 import streamlit as st
 
 from .. import db
-from ..data import CATEGORIES, LOCATIONS, Report, new_report_id, validate_report
+from ..data import (CATEGORIES, LOCATIONS, Report, nearest_building, new_report_id,
+                    validate_report)
+from ..pin_map import pin_picker
 from ..state import current_user, go
 from ..ui import info_box, page_title
 
@@ -34,6 +38,13 @@ def render(kind: str) -> None:
         info_box("Thanks for helping! You can also drop the item at the UNT Lost &amp; Found "
                  "office (Union 368).")
 
+    # The pin map sits OUTSIDE the form, because each tap must rerun the page.
+    st.markdown(f"**📍 Where exactly was it {'lost' if kind == 'Lost' else 'found'}?** (optional)")
+    pin = pin_picker("report_pin")
+
+    # If there's a pin, pre-select the building closest to it.
+    building_index = LOCATIONS.index(nearest_building(*pin)) if pin else 0
+
     with st.form(f"report_form_{kind}"):
         name = st.text_input("Item Name", placeholder="e.g., Blue JanSport Backpack",
                              max_chars=100)
@@ -42,7 +53,7 @@ def render(kind: str) -> None:
                                    placeholder="Color, brand, stickers, anything that stands out…")
 
         st.markdown("**Where and when**")
-        location = st.selectbox("Building", LOCATIONS)
+        location = st.selectbox("Building", LOCATIONS, index=building_index)
         spot = st.text_input("Specific spot (optional)", placeholder="e.g., 2nd floor study area")
         left, right = st.columns(2)
         when = left.date_input("Date", value=date.today(), max_value=date.today())
@@ -54,7 +65,8 @@ def render(kind: str) -> None:
     if not submit_pressed:
         return   # nothing else to do until the button is pressed
 
-    error = validate_report(name, description, location, spot)
+    # A pin counts as "where", so 'Other' doesn't also need a typed spot.
+    error = validate_report(name, description, location, spot or ("pin" if pin else ""))
     if error is None and photo is not None and photo.size > MAX_PHOTO_SIZE:
         error = "That photo is too big. Please choose one under 5 MB."
     if error:
@@ -73,8 +85,11 @@ def render(kind: str) -> None:
         time=time.strip(),
         owner=current_user()["email"],
         photo=photo.getvalue() if photo else None,
+        lat=pin[0] if pin else None,
+        lon=pin[1] if pin else None,
     )
     db.add_report(report)
+    st.session_state.report_pin = None      # start fresh next time
     go("confirmation",
        last_report_id=report.id,
        message={"title": "Report Submitted!",

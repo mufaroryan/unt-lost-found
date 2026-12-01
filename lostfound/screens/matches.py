@@ -6,13 +6,16 @@ Pick one of YOUR active reports and see reports of the opposite kind
 The score comes from data.match_score().
 """
 
+from __future__ import annotations
+
 from html import escape
 
 import streamlit as st
 
 from .. import db
+from ..data import describe_distance, distance_m
 from ..state import current_user, go, matches_for, my_reports
-from ..ui import empty_state, page_title, thumbnail
+from ..ui import empty_state, page_title, report_map, thumbnail
 
 
 @st.dialog("Is this your item?")
@@ -73,6 +76,12 @@ def render() -> None:
             )
             st.progress(score, text=f"{score_label(score)} · {score}%")
             st.write(other.description)
+            if mine.coords and other.coords:
+                apart = describe_distance(distance_m(mine.coords, other.coords))
+                exact = "exact pins" if mine.has_pin and other.has_pin else "building locations"
+                with st.expander(f"🗺️ {apart} ({exact})"):
+                    report_map([mine, other], zoom=17)
+                    st.caption("🔴 Lost   🔵 Found")
             yes, no = st.columns(2)
             if yes.button("✓ This is mine!", key=f"yes-{other.id}", type="primary"):
                 confirm_match(mine, other)

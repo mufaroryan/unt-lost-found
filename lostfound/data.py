@@ -14,6 +14,7 @@ function with plain Python (see tests/test_data.py) without opening the app.
 
 from __future__ import annotations  # lets us write types like "str | None"
 
+import math
 import random
 import re
 from dataclasses import dataclass
@@ -93,6 +94,8 @@ class Report:
     owner: str = ""      # email (or nickname) of the person who reported it
     status: str = "Active"        # "Active" or "Resolved"
     photo: bytes | None = None    # the uploaded picture, if any
+    lat: float | None = None      # exact pin dropped on the map (optional)
+    lon: float | None = None
 
     @property
     def icon(self) -> str:
@@ -103,6 +106,22 @@ class Report:
     def where(self) -> str:
         """Building plus the extra spot, e.g. 'Willis Library · 2nd floor'."""
         return f"{self.location} · {self.spot}" if self.spot else self.location
+
+    @property
+    def has_pin(self) -> bool:
+        """True if the reporter dropped an exact pin on the map."""
+        return self.lat is not None and self.lon is not None
+
+    @property
+    def coords(self) -> tuple[float, float] | None:
+        """Where to put this report on a map.
+
+        The exact pin if there is one, otherwise the middle of its building,
+        otherwise None (an off-campus report with no pin).
+        """
+        if self.has_pin:
+            return (self.lat, self.lon)
+        return CAMPUS_LOCATIONS.get(self.location)
 
 
 def new_report_id() -> str:
@@ -198,7 +217,42 @@ def validate_report(name: str, description: str, location: str, spot: str) -> st
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. Search and matching
+# 5. Distances (for exact pins)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Distance in meters between two (latitude, longitude) points.
+
+    This is the "haversine" formula: the standard way to measure distance
+    on a sphere like the Earth.
+    """
+    earth_radius_m = 6_371_000
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    h = (math.sin((lat2 - lat1) / 2) ** 2
+         + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * earth_radius_m * math.asin(math.sqrt(h))
+
+
+def nearest_building(lat: float, lon: float, max_distance_m: float = 400) -> str:
+    """Name of the campus building closest to a pin, or 'Other' if none is close."""
+    best_name, best_distance = OTHER_LOCATION, max_distance_m
+    for name, point in CAMPUS_LOCATIONS.items():
+        d = distance_m((lat, lon), point)
+        if d < best_distance:
+            best_name, best_distance = name, d
+    return best_name
+
+
+def describe_distance(meters: float) -> str:
+    """Friendly text like 'about 40 m apart'."""
+    if meters < 1000:
+        return f"about {round(meters / 10) * 10:.0f} m apart"
+    return f"about {meters / 1000:.1f} km apart"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. Search and matching
 # ─────────────────────────────────────────────────────────────────────────────
 
 def search(reports: list[Report], query: str = "", kind: str = "All",
@@ -233,7 +287,9 @@ def match_score(a: Report, b: Report) -> int:
     """How likely (0-100) it is that report a and report b are the same item.
 
     Points:   same category ............ 45
-              same building ............ 25
+              same place ............... 25
+                 (both have exact pins: within 50 m = 25, 150 m = 15, 300 m = 8;
+                  otherwise: same building = 25)
               dates close together ..... up to 15
               shared description words . up to 15 (3 per word)
     A lost report can only match a found report, and closed reports never match.
@@ -244,7 +300,16 @@ def match_score(a: Report, b: Report) -> int:
         return 0
 
     score = 0
-    if a.location == b.location and a.location != OTHER_LOCATION:
+    if a.has_pin and b.has_pin:
+        # Both people dropped exact pins: closer pins earn more points.
+        meters = distance_m(a.coords, b.coords)
+        if meters <= 50:
+            score += 25
+        elif meters <= 150:
+            score += 15
+        elif meters <= 300:
+            score += 8
+    elif a.location == b.location and a.location != OTHER_LOCATION:
         score += 25
 
     days_apart = abs((a.when - b.when).days)

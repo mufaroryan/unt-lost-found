@@ -7,13 +7,15 @@ looking:
   - anyone else gets instructions for claiming / returning the item
 """
 
+from __future__ import annotations
+
 from html import escape
 
 import streamlit as st
 
 from .. import db
 from ..state import current_user, go, matches_for
-from ..ui import badges, detail_rows, info_box, page_title
+from ..ui import badges, detail_rows, info_box, page_title, report_map
 
 
 # @st.dialog turns a function into a pop-up window. Calling the function opens it.
@@ -67,6 +69,11 @@ def render() -> None:
         ("Date", f"{report.when:%B %d, %Y}"),
         ("Approximate time", report.time),
     ])
+
+    # Where it was: the exact pin if the reporter dropped one, else the building.
+    if report_map([report], zoom=17):
+        st.caption("📍 Exact spot pinned by the reporter" if report.has_pin
+                   else "📍 Building location (no exact pin)")
 
     if is_mine and report.status == "Active":
         matches = matches_for(report)

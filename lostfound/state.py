@@ -11,6 +11,8 @@ HOW STREAMLIT WORKS (the one idea to understand):
     goes in the database instead (see db.py).
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from . import db

@@ -5,6 +5,8 @@ Flow: fill in the form -> check every field -> save the account in the
       database -> log the new user in -> go to Home.
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from .. import db

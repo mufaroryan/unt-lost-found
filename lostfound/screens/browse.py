@@ -4,6 +4,8 @@ Screen 6 — Browse / Search.   Owner: Osaivbie Obaje
 Search box + filters. The actual filtering happens in data.search().
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from .. import db

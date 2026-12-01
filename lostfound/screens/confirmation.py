@@ -6,6 +6,8 @@ The title/text come from st.session_state.message (set by the screen
 that sent us here).
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from .. import db

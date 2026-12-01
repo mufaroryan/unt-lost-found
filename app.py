@@ -8,10 +8,12 @@ Every click reruns this file from top to bottom. Each time it:
   4. draws the bottom tab bar (only when logged in)
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
-from lostfound.screens import (browse, confirmation, create_account, home, item_details,
-                               login, matches, my_reports, report, settings)
+from lostfound.screens import (browse, campus_map, confirmation, create_account, home,
+                               item_details, login, matches, my_reports, report, settings)
 from lostfound.state import init_state
 from lostfound.ui import inject_css, tab_bar
 
@@ -32,6 +34,7 @@ SCREENS = {
     "my_reports": my_reports.render,
     "confirmation": confirmation.render,
     "settings": settings.render,
+    "map": campus_map.render,
 }
 
 page = st.session_state.page

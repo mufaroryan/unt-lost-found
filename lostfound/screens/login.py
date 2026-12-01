@@ -5,6 +5,8 @@ Flow: type email + password -> check them -> save the user in session_state
       -> go to Home.  There's also a one-click demo login for testing.
 """
 
+from __future__ import annotations
+
 import streamlit as st
 
 from .. import db
