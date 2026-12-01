@@ -254,6 +254,4 @@ This is a class prototype. Before a real campus launch it would need:
 ## Acknowledgments
 
 - Building coordinates © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
-- AI assistance (Claude) was used during implementation, testing and documentation, as
-  encouraged by our instructor. All design decisions were made and reviewed by the team.
 - Built for CSCE 3444, University of North Texas.
