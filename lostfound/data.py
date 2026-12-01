@@ -1,0 +1,287 @@
+"""
+data.py — the "brain" of the app.
+
+This file holds:
+  1. The Report class (what one lost/found report looks like)
+  2. Lists used by the forms (categories, campus buildings)
+  3. Sample reports so the app isn't empty the first time it runs
+  4. Validation (checking that form input is OK)
+  5. Search and the matching score
+
+There is NO Streamlit code in here on purpose. That means we can test every
+function with plain Python (see tests/test_data.py) without opening the app.
+"""
+
+from __future__ import annotations  # lets us write types like "str | None"
+
+import random
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Lists used by the forms
+# ─────────────────────────────────────────────────────────────────────────────
+
+CATEGORIES = [
+    "Electronics",
+    "Headphones & Earbuds",
+    "Clothing & Accessories",
+    "Books & School Supplies",
+    "Keys & ID",
+    "Wallet & Purse",
+    "Jewelry & Watch",
+    "Sporting Equipment",
+    "Other",
+]
+
+# An emoji for each category. Used as the picture when an item has no photo.
+CATEGORY_ICONS = {
+    "Electronics": "📱",
+    "Headphones & Earbuds": "🎧",
+    "Clothing & Accessories": "🧥",
+    "Books & School Supplies": "📚",
+    "Keys & ID": "🔑",
+    "Wallet & Purse": "👛",
+    "Jewelry & Watch": "⌚",
+    "Sporting Equipment": "🏀",
+    "Other": "📦",
+}
+
+# Campus buildings and their map position (latitude, longitude).
+# These are APPROXIMATE positions on UNT's Denton campus, good enough for
+# putting pins on the map. Adjust them if a pin looks off.
+CAMPUS_LOCATIONS = {
+    "Willis Library": (33.2106, -97.1515),
+    "University Union": (33.2109, -97.1477),
+    "Sage Hall": (33.2118, -97.1508),
+    "Wooten Hall": (33.2101, -97.1494),
+    "Chestnut Hall": (33.2088, -97.1470),
+    "Science Research Building": (33.2079, -97.1506),
+    "Pohl Recreation Center": (33.2071, -97.1543),
+    "Kerr Hall": (33.2073, -97.1462),
+    "Highland Street Garage": (33.2132, -97.1491),
+    "Discovery Park": (33.2537, -97.1519),
+}
+OTHER_LOCATION = "Other / off-campus"
+LOCATIONS = list(CAMPUS_LOCATIONS) + [OTHER_LOCATION]
+
+UNT_EMAIL_ENDINGS = ("@unt.edu", "@my.unt.edu")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. The Report class
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class Report:
+    """One lost or found report.
+
+    @dataclass writes the boring __init__ method for us, so we can create a
+    report like:  Report(id="UNT-1", name="Keys", kind="Lost", ...)
+    """
+    id: str              # e.g. "UNT-48213"
+    name: str            # e.g. "Black Sony headphones"
+    kind: str            # "Lost" or "Found"
+    category: str        # one of CATEGORIES
+    description: str     # color, brand, stickers...
+    location: str        # one of LOCATIONS (the building)
+    when: date           # the day it was lost/found
+    spot: str = ""       # optional extra detail, e.g. "2nd floor study area"
+    time: str = ""       # optional, e.g. "2:30 PM"
+    owner: str = ""      # email (or nickname) of the person who reported it
+    status: str = "Active"        # "Active" or "Resolved"
+    photo: bytes | None = None    # the uploaded picture, if any
+
+    @property
+    def icon(self) -> str:
+        """Emoji for this report's category (used when there's no photo)."""
+        return CATEGORY_ICONS.get(self.category, "📦")
+
+    @property
+    def where(self) -> str:
+        """Building plus the extra spot, e.g. 'Willis Library · 2nd floor'."""
+        return f"{self.location} · {self.spot}" if self.spot else self.location
+
+
+def new_report_id() -> str:
+    """Make a report number like 'UNT-48213'."""
+    return f"UNT-{random.randint(10000, 99999)}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Sample data (fake reports so the app has something to show)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def sample_reports(demo_email: str) -> list[Report]:
+    """Return fictional reports. The last three belong to the demo account."""
+    today = date.today()
+
+    def days_ago(n: int) -> date:
+        return today - timedelta(days=n)
+
+    return [
+        # Reports by other (made-up) students
+        Report("UNT-10001", "Sony WH-1000XM4 Headphones", "Found", "Headphones & Earbuds",
+               "Black Sony over-ear headphones in a gray zipper case.",
+               "Willis Library", days_ago(1), "2nd floor study carrels", "3:00 PM", "eagle7732"),
+        Report("UNT-10002", "Black Sony headphones", "Found", "Headphones & Earbuds",
+               "Noise-canceling headphones left on a chair. Sony logo on the right ear cup.",
+               "Sage Hall", days_ago(2), "Lobby", "11:00 AM", "eagle1190"),
+        Report("UNT-10003", "Black Leather Wallet", "Found", "Wallet & Purse",
+               "Slim black wallet, no cash inside. Turned in at the register.",
+               "Chestnut Hall", days_ago(3), "Café", owner="eagle5521"),
+        Report("UNT-10004", "Honda Car Keys", "Found", "Keys & ID",
+               "Honda key fob on a green lanyard.",
+               "Highland Street Garage", days_ago(4), "Level 2", owner="eagle3310"),
+        Report("UNT-10005", "iPhone 15 Pro (Space Black)", "Lost", "Electronics",
+               "Clear case with a Mean Green sticker on the back.",
+               "Wooten Hall", days_ago(5), "Room 120", owner="eagle8870"),
+        Report("UNT-10006", "Organic Chemistry Textbook", "Found", "Books & School Supplies",
+               "Hardcover, name crossed out on the inside cover.",
+               "Science Research Building", days_ago(6), owner="eagle2002"),
+        Report("UNT-10007", "Apple Watch Series 9", "Lost", "Jewelry & Watch",
+               "Silver case with a green sport band.",
+               "Pohl Recreation Center", days_ago(7), "Weight room", owner="eagle4419"),
+        Report("UNT-10008", "Gray North Face Jacket", "Found", "Clothing & Accessories",
+               "Men's medium, gray, left on a bench.",
+               "University Union", days_ago(2), "Food court", owner="eagle6604"),
+        # Reports owned by the demo account (shown on "My Reports")
+        Report("UNT-20001", "Sony WH-1000XM4 Headphones", "Lost", "Headphones & Earbuds",
+               "Black Sony noise-canceling headphones in a gray soft case. Small scratch on "
+               "the right cup, EAGLE sticker on the headband.",
+               "Willis Library", days_ago(1), "2nd floor, near the west windows", "2:30 PM",
+               demo_email),
+        Report("UNT-20002", "UNT Eagle ID + Dorm Keys", "Lost", "Keys & ID",
+               "Two keys and my student ID on a red keychain.",
+               "Kerr Hall", days_ago(12), "Dining hall", owner=demo_email),
+        Report("UNT-20003", "Brown Leather Wallet", "Found", "Wallet & Purse",
+               "Returned to its owner.", "University Union", days_ago(20), "Bookstore",
+               owner=demo_email, status="Resolved"),
+    ]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. Validation — each function returns an error message, or None if OK
+# ─────────────────────────────────────────────────────────────────────────────
+
+def validate_email(email: str) -> str | None:
+    email = email.strip().lower()
+    if not email:
+        return "Please enter your UNT email."
+    if not email.endswith(UNT_EMAIL_ENDINGS) or email.startswith("@") or " " in email:
+        return "Use your @unt.edu or @my.unt.edu email address."
+    return None
+
+
+def validate_password(password: str, confirm: str | None = None) -> str | None:
+    if len(password) < 8:
+        return "Password must be at least 8 characters."
+    if confirm is not None and password != confirm:
+        return "Passwords do not match."
+    return None
+
+
+def validate_name(name: str) -> str | None:
+    return None if name.strip() else "Please enter your full name."
+
+
+def validate_report(name: str, description: str, location: str, spot: str) -> str | None:
+    if not name.strip():
+        return "Add an item name."
+    if not description.strip():
+        return "Add a short description (color, brand, anything that stands out)."
+    if location == OTHER_LOCATION and not spot.strip():
+        return "You picked 'Other', so please type where it was in 'Specific spot'."
+    return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. Search and matching
+# ─────────────────────────────────────────────────────────────────────────────
+
+def search(reports: list[Report], query: str = "", kind: str = "All",
+           category: str = "All") -> list[Report]:
+    """Keep only the reports that fit the search box and the filters."""
+    query = query.strip().lower()
+    results = []
+    for report in reports:
+        text = f"{report.name} {report.category} {report.where} {report.description}".lower()
+        if query and query not in text:
+            continue                      # search words not found -> skip
+        if kind != "All" and report.kind != kind:
+            continue                      # wrong type (Lost/Found) -> skip
+        if category != "All" and report.category != category:
+            continue                      # wrong category -> skip
+        results.append(report)
+    return results
+
+
+# Common words that say nothing about an item, so they shouldn't count as "shared".
+STOP_WORDS = {"the", "and", "with", "for", "near", "has", "was", "are", "left", "inside",
+              "small", "on", "in", "my", "its", "from", "this", "that"}
+
+
+def words_in(text: str) -> set[str]:
+    """Split text into a set of lowercase words, ignoring tiny and common words."""
+    return {word for word in re.findall(r"[a-z0-9]+", text.lower())
+            if len(word) > 2 and word not in STOP_WORDS}
+
+
+def match_score(a: Report, b: Report) -> int:
+    """How likely (0-100) it is that report a and report b are the same item.
+
+    Points:   same category ............ 45
+              same building ............ 25
+              dates close together ..... up to 15
+              shared description words . up to 15 (3 per word)
+    A lost report can only match a found report, and closed reports never match.
+    """
+    if a.kind == b.kind:
+        return 0
+    if a.status == "Resolved" or b.status == "Resolved":
+        return 0
+
+    score = 0
+    if a.location == b.location and a.location != OTHER_LOCATION:
+        score += 25
+
+    days_apart = abs((a.when - b.when).days)
+    if days_apart <= 1:
+        score += 15
+    elif days_apart <= 3:
+        score += 10
+    elif days_apart <= 7:
+        score += 5
+
+    shared_words = words_in(a.name + " " + a.description) & words_in(b.name + " " + b.description)
+    score += min(15, 3 * len(shared_words))
+
+    if a.category == b.category:
+        score += 45
+    else:
+        score = score // 2   # different category: cut the score in half
+
+    return score
+
+
+MATCH_THRESHOLD = 50  # scores at or above this count as a "possible match"
+#   (50 means the same category alone, 45 points, is not enough: something else must match too)
+
+
+def find_matches(report: Report, all_reports: list[Report],
+                 hidden_pairs: set[tuple[str, str]] = frozenset()) -> list[tuple[Report, int]]:
+    """List (other_report, score) pairs for this report, best match first.
+
+    hidden_pairs holds (report_id, other_id) pairs the user marked "Not a match".
+    """
+    matches = []
+    for other in all_reports:
+        if other.id == report.id or (report.id, other.id) in hidden_pairs:
+            continue
+        score = match_score(report, other)
+        if score >= MATCH_THRESHOLD:
+            matches.append((other, score))
+    matches.sort(key=lambda pair: pair[1], reverse=True)  # highest score first
+    return matches
