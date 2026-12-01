@@ -7,8 +7,7 @@ app automatically suggests likely matches between lost and found reports.
 
 > CSCE 3444 — User Interface Design · University of North Texas · Fall 2026
 > Team **"Find my"** (Group 5)
-> *Student project. 
-*
+> *Student project. Not an official UNT service. Sample listings are fictional.*
 
 ---
 
@@ -156,14 +155,22 @@ unt-lost-found/
 │       ├── confirmation.py
 │       ├── settings.py
 │       └── campus_map.py
-├── tests/
-│   └── test_data.py          # 21 automated tests
-├── HOW_IT_WORKS.md           # Beginner-friendly code walkthrough and demo script
-└── USABILITY_TEST_KIT.md     # Script, tasks and record sheet for usability testing
+└── tests/
+    └── test_data.py          # 21 automated tests
 ```
 
-`data.py` and `db.py` contain no Streamlit code, so all the business rules can be tested
-with plain Python. New to the code? Start with **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**.
+### How the code fits together
+
+- **Streamlit reruns `app.py` on every click.** Anything that must survive between clicks
+  (the current screen, the logged-in user, a dropped pin) is kept in `st.session_state`.
+- **Navigation:** `state.go("page_name")` saves the next screen and reruns the app.
+  `app.py` then calls that screen's `render()` function.
+- **Most actions follow the same flow:** input → checked by `data.py` → saved by `db.py`
+  → `go()` to the next screen.
+- **Separation of concerns:** `data.py` and `db.py` contain no Streamlit code, so all
+  business rules can be tested with plain Python.
+- **Security:** passwords are hashed and salted, SQL queries use `?` placeholders to
+  prevent SQL injection, and user-typed text is escaped before it's shown as HTML.
 
 ## How matching works
 
@@ -192,6 +199,24 @@ search, sign-up and login (including wrong passwords and duplicate emails), savi
 resolving and deleting reports, and upgrading an older database. They use a temporary
 database, so your data is never touched.
 
+### Manual test cases
+
+| # | Steps | Expected result |
+|---|---|---|
+| 1 | Log in with a non-UNT email | Error asks for an @unt.edu email |
+| 2 | Log in with the wrong password | "Wrong email or password." |
+| 3 | Sign up with mismatched passwords | "Passwords do not match." |
+| 4 | Sign up with an email that already exists | "Already exists" error |
+| 5 | Submit a report with no name or description | Error shown, nothing saved |
+| 6 | Submit a valid report with a photo and pin | Confirmation with a report ID; photo and pin shown |
+| 7 | Upload a photo over 5 MB | "Photo is too big" error |
+| 8 | Search for a word that matches nothing | "No items match your search" |
+| 9 | Report a lost item matching a found one | It appears in Possible Matches with a score |
+| 10 | Press "Not a match" | That suggestion stays hidden, even after logging back in |
+| 11 | Press "This is mine!" and confirm | Both reports become Resolved |
+| 12 | Mark your own report resolved / delete it | Moves to Resolved / removed everywhere |
+| 13 | Open someone else's report | No resolve or delete buttons; claim instructions shown |
+| 14 | Close the browser, reopen and log in | Reports are still there |
 
 ## Design and development process
 
@@ -229,4 +254,6 @@ This is a class prototype. Before a real campus launch it would need:
 ## Acknowledgments
 
 - Building coordinates © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+- AI assistance (Claude) was used during implementation, testing and documentation, as
+  encouraged by our instructor. All design decisions were made and reviewed by the team.
 - Built for CSCE 3444, University of North Texas.
