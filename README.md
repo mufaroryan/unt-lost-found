@@ -4,9 +4,6 @@ CSCE 3444 · Team "Find my" · A Python (Streamlit) version of our Figma design.
 All 11 screens, with saved accounts and reports, photo uploads, a campus map,
 match scores, pop-ups and a phone-style tab bar.
 
-👉 **New to the code? Read [HOW_IT_WORKS.md](HOW_IT_WORKS.md).** It explains
-everything, and includes a demo script and a test checklist.
-
 ## Run it
 
 Needs Python 3.10 or newer.
