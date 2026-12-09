@@ -50,25 +50,48 @@ CATEGORY_ICONS = {
     "Other": "📦",
 }
 
-# Campus buildings and their map position (latitude, longitude).
-# These are APPROXIMATE positions on UNT's Denton campus, good enough for
-# putting pins on the map. Adjust them if a pin looks off.
+# Campus buildings and their map position (latitude, longitude): the center
+# of each building's outline in OpenStreetMap (checked November 2026).
+# Willis Library and the University Union also match UNT Digital Library
+# photo coordinates to within a few meters.
 CAMPUS_LOCATIONS = {
-    "Willis Library": (33.2106, -97.1515),
-    "University Union": (33.2109, -97.1477),
-    "Sage Hall": (33.2118, -97.1508),
-    "Wooten Hall": (33.2101, -97.1494),
-    "Chestnut Hall": (33.2088, -97.1470),
-    "Science Research Building": (33.2079, -97.1506),
-    "Pohl Recreation Center": (33.2071, -97.1543),
-    "Kerr Hall": (33.2073, -97.1462),
-    "Highland Street Garage": (33.2132, -97.1491),
-    "Discovery Park": (33.2537, -97.1519),
+    "Willis Library": (33.21014, -97.14901),
+    "University Union": (33.21065, -97.14743),
+    "Sage Hall": (33.21209, -97.14674),
+    "Wooten Hall": (33.20983, -97.14567),
+    "Chestnut Hall": (33.21224, -97.15255),
+    "Science Research Building": (33.21409, -97.14894),
+    "Pohl Recreation Center": (33.21207, -97.15426),
+    "Kerr Hall": (33.20771, -97.14754),
+    "Highland Street Garage": (33.20888, -97.14576),
+    "Discovery Park": (33.25394, -97.15290),
 }
 OTHER_LOCATION = "Other / off-campus"
 LOCATIONS = list(CAMPUS_LOCATIONS) + [OTHER_LOCATION]
 
 UNT_EMAIL_ENDINGS = ("@unt.edu", "@my.unt.edu")
+
+# Where people collect items. Taken from our Figma design: confirm with UNT
+# before a real launch.
+LOST_AND_FOUND_OFFICE = "University Union, Room 368"
+OFFICE_HOURS = "Monday–Friday, 8 AM–5 PM"
+PICKUP_STEPS = [
+    f"Go to the UNT Lost & Found office: {LOST_AND_FOUND_OFFICE} ({OFFICE_HOURS}).",
+    "Bring your UNT student ID. Staff check it against the name on your claim.",
+    "Give staff your claim number. They hand over the item and close both reports.",
+]
+
+# Reports nobody has resolved are hidden after this many days.
+EXPIRY_DAYS = 60
+
+# Why someone might report a post (Report this post button).
+FLAG_REASONS = [
+    "Fake or spam report",
+    "Offensive or inappropriate",
+    "Shows private information (ID, card number…)",
+    "Duplicate report",
+    "Something else",
+]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -92,10 +115,12 @@ class Report:
     spot: str = ""       # optional extra detail, e.g. "2nd floor study area"
     time: str = ""       # optional, e.g. "2:30 PM"
     owner: str = ""      # email (or nickname) of the person who reported it
-    status: str = "Active"        # "Active" or "Resolved"
+    status: str = "Active"        # "Active", "Resolved", or "Removed" (by staff)
     photo: bytes | None = None    # the uploaded picture, if any
     lat: float | None = None      # exact pin dropped on the map (optional)
     lon: float | None = None
+    secret: str = ""              # FOUND items only: a private detail only the real
+                                  # owner would know. Shown only to the finder and staff.
 
     @property
     def icon(self) -> str:
@@ -106,6 +131,16 @@ class Report:
     def where(self) -> str:
         """Building plus the extra spot, e.g. 'Willis Library · 2nd floor'."""
         return f"{self.location} · {self.spot}" if self.spot else self.location
+
+    def is_expired(self, today: date | None = None) -> bool:
+        """True if an Active report is older than EXPIRY_DAYS (it gets hidden)."""
+        today = today or date.today()
+        return self.status == "Active" and (today - self.when).days > EXPIRY_DAYS
+
+    @property
+    def is_open(self) -> bool:
+        """Active and not expired: shown in Browse and used for matching."""
+        return self.status == "Active" and not self.is_expired()
 
     @property
     def has_pin(self) -> bool:
@@ -129,6 +164,30 @@ def new_report_id() -> str:
     return f"UNT-{random.randint(10000, 99999)}"
 
 
+@dataclass
+class Claim:
+    """Someone saying "This found item is mine". Staff approve or reject it."""
+    id: int
+    report_id: str          # the FOUND report being claimed
+    claimer: str            # email of the person claiming it
+    answer: str             # their answer to "describe a detail only the owner knows"
+    lost_report_id: str = ""  # their own lost report, if they came from Matches
+    status: str = "Pending"   # "Pending", "Approved" or "Rejected"
+    created_at: str = ""
+
+
+@dataclass
+class Flag:
+    """A "Report this post" complaint, waiting for an admin to look at it."""
+    id: int
+    report_id: str
+    reporter: str
+    reason: str
+    note: str = ""
+    status: str = "Open"      # "Open", "Dismissed" or "Removed"
+    created_at: str = ""
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Sample data (fake reports so the app has something to show)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -144,28 +203,34 @@ def sample_reports(demo_email: str) -> list[Report]:
         # Reports by other (made-up) students
         Report("UNT-10001", "Sony WH-1000XM4 Headphones", "Found", "Headphones & Earbuds",
                "Black Sony over-ear headphones in a gray zipper case.",
-               "Willis Library", days_ago(1), "2nd floor study carrels", "3:00 PM", "eagle7732"),
+               "Willis Library", days_ago(1), "2nd floor study carrels", "3:00 PM", "eagle7732",
+               secret="Initials T.E. written inside the case"),
         Report("UNT-10002", "Black Sony headphones", "Found", "Headphones & Earbuds",
                "Noise-canceling headphones left on a chair. Sony logo on the right ear cup.",
-               "Sage Hall", days_ago(2), "Lobby", "11:00 AM", "eagle1190"),
+               "Sage Hall", days_ago(2), "Lobby", "11:00 AM", "eagle1190",
+               secret="Left ear cushion is torn"),
         Report("UNT-10003", "Black Leather Wallet", "Found", "Wallet & Purse",
                "Slim black wallet, no cash inside. Turned in at the register.",
-               "Chestnut Hall", days_ago(3), "Café", owner="eagle5521"),
+               "Chestnut Hall", days_ago(3), "Café", owner="eagle5521",
+               secret="Has a Chick-fil-A gift card inside"),
         Report("UNT-10004", "Honda Car Keys", "Found", "Keys & ID",
                "Honda key fob on a green lanyard.",
-               "Highland Street Garage", days_ago(4), "Level 2", owner="eagle3310"),
+               "Highland Street Garage", days_ago(4), "Level 2", owner="eagle3310",
+               secret="Small Scrappy the Eagle keychain on the ring"),
         Report("UNT-10005", "iPhone 15 Pro (Space Black)", "Lost", "Electronics",
                "Clear case with a Mean Green sticker on the back.",
                "Wooten Hall", days_ago(5), "Room 120", owner="eagle8870"),
         Report("UNT-10006", "Organic Chemistry Textbook", "Found", "Books & School Supplies",
                "Hardcover, name crossed out on the inside cover.",
-               "Science Research Building", days_ago(6), owner="eagle2002"),
+               "Science Research Building", days_ago(6), owner="eagle2002",
+               secret="Chapter 7 is highlighted in yellow"),
         Report("UNT-10007", "Apple Watch Series 9", "Lost", "Jewelry & Watch",
                "Silver case with a green sport band.",
                "Pohl Recreation Center", days_ago(7), "Weight room", owner="eagle4419"),
         Report("UNT-10008", "Gray North Face Jacket", "Found", "Clothing & Accessories",
                "Men's medium, gray, left on a bench.",
-               "University Union", days_ago(2), "Food court", owner="eagle6604"),
+               "University Union", days_ago(2), "Food court", owner="eagle6604",
+               secret="A movie ticket stub in the left pocket"),
         # Reports owned by the demo account (shown on "My Reports")
         Report("UNT-20001", "Sony WH-1000XM4 Headphones", "Lost", "Headphones & Earbuds",
                "Black Sony noise-canceling headphones in a gray soft case. Small scratch on "
@@ -206,13 +271,23 @@ def validate_name(name: str) -> str | None:
     return None if name.strip() else "Please enter your full name."
 
 
-def validate_report(name: str, description: str, location: str, spot: str) -> str | None:
+def validate_report(name: str, description: str, location: str, spot: str,
+                    kind: str = "Lost", secret: str = "") -> str | None:
     if not name.strip():
         return "Add an item name."
     if not description.strip():
         return "Add a short description (color, brand, anything that stands out)."
     if location == OTHER_LOCATION and not spot.strip():
         return "You picked 'Other', so please type where it was in 'Specific spot'."
+    if kind == "Found" and len(secret.strip()) < 5:
+        return ("Add a private detail only the owner would know. Staff use it to check "
+                "claims, so nobody can take an item that isn't theirs.")
+    return None
+
+
+def validate_claim_answer(answer: str) -> str | None:
+    if len(answer.strip()) < 10:
+        return "Describe the detail in a little more depth (at least 10 characters)."
     return None
 
 
@@ -296,7 +371,7 @@ def match_score(a: Report, b: Report) -> int:
     """
     if a.kind == b.kind:
         return 0
-    if a.status == "Resolved" or b.status == "Resolved":
+    if not a.is_open or not b.is_open:     # resolved, removed or expired
         return 0
 
     score = 0

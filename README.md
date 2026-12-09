@@ -20,6 +20,7 @@ app automatically suggests likely matches between lost and found reports.
 - [Project structure](#project-structure)
 - [How matching works](#how-matching-works)
 - [Testing](#testing)
+- [Changes from usability testing](#changes-from-usability-testing)
 - [Design and development process](#design-and-development-process)
 - [Team](#team)
 - [Limitations and future work](#limitations-and-future-work)
@@ -42,8 +43,16 @@ app automatically suggests likely matches between lost and found reports.
   building-by-building list.
 - **Live updates.** The Home screen refreshes itself and pops up a notice when a new
   match appears.
-- **Confirm and resolve.** "This is mine!" closes both reports. Risky actions ask for
-  confirmation first.
+- **Verified claims.** Finders record a private detail only the owner would know. "This is
+  mine!" opens a claim that Lost & Found staff check before approving, and pickup requires a
+  UNT ID. Clear pickup steps and office hours are shown throughout.
+- **Staff admin dashboard.** A staff role can review claims side by side with the private
+  detail, handle reported posts, and search, resolve or remove any post.
+- **Report this post.** Students can flag fake, offensive or private-information posts for
+  staff review.
+- **Automatic expiry.** Unresolved reports are hidden after 60 days.
+- **Accessibility options.** Larger-text and high-contrast modes, photo descriptions for
+  screen readers, statuses written in words (never color alone), keyboard navigation.
 - **Saved data.** Everything is stored in a SQLite database, so reports survive closing
   the browser, and multiple users see each other's reports.
 - **Mobile-first design.** Phone-width layout, a bottom tab bar and UNT green branding,
@@ -65,6 +74,7 @@ app automatically suggests likely matches between lost and found reports.
 | 10 | Confirmation | Summary after submitting, resolving or matching |
 | 11 | Settings | Profile, notification toggles, log out |
 | 12 | Campus Map | All active reports on one map, by building |
+| 13 | Admin Dashboard | Staff only: review claims, reported posts and all posts |
 
 <!-- Add screenshots here, e.g. ![Home screen](docs/screenshots/home.png) -->
 
@@ -114,21 +124,27 @@ To reset all data, stop the app, delete `lostfound.db` and start it again.
 
 ## Using the app
 
-**Quick demo:** on the login screen, press **⚡ Try the demo account**.
+**Quick demo:** on the login screen, press **⚡ Try the demo account** (student) or
+**🛡️ Staff demo account** (Lost & Found staff).
 
-| Email | Password |
-|---|---|
-| `demo@my.unt.edu` | `eagle2026` |
+| Account | Email | Password |
+|---|---|---|
+| Student | `demo@my.unt.edu` | `eagle2026` |
+| Staff (admin) | `staff@unt.edu` | `staff2026` |
 
 Or create your own account with any `@unt.edu` / `@my.unt.edu` email. Please don't use
 your real UNT password, since this is a class project.
 
-Things to try:
-1. On **Home**, review the 2 possible matches for the demo account's lost headphones.
-2. Open **Possible Matches** to see the scores (100% and 75%) and confirm one.
-3. Use **➕ Report** to report a found item with a photo and a map pin.
-4. Open a second browser window, create another account, and report a matching lost
-   item. The first window pops up a "New possible match!" notice.
+End-to-end scenario:
+1. As the student, open **Possible Matches** for the lost headphones (scores 100% and 75%).
+2. Press **🙋 This is mine!** and describe a detail only the owner knows, for example
+   "my initials T.E. are written inside the case". The claim goes to staff.
+3. Log in as **staff**. The **Admin** tab shows the claim beside the finder's private
+   detail ("Initials T.E. written inside the case"). Approve it.
+4. Back as the student, **My Reports → My claims** shows "Approved" with pickup steps.
+
+Also try: report a found item (a private detail is required), report a post with
+🚩, and switch on **Larger text** or **High contrast** in Profile → Accessibility.
 
 ## Project structure
 
@@ -138,10 +154,11 @@ unt-lost-found/
 ├── requirements.txt
 ├── lostfound/
 │   ├── data.py               # Report model, validation, search, distances, match scores
-│   ├── db.py                 # SQLite: accounts, reports, hidden matches
+│   ├── db.py                 # SQLite: accounts, reports, claims, flags, hidden matches
 │   ├── state.py              # Session memory and go(page) navigation
 │   ├── ui.py                 # Styling, item cards, badges, maps, tab bar
 │   ├── pin_map.py            # Tap-the-map pin picker (streamlit-folium)
+│   ├── dialogs.py            # Pop-ups: claim an item, report a post
 │   └── screens/              # One file per screen, each with a render() function
 │       ├── login.py
 │       ├── create_account.py
@@ -153,9 +170,10 @@ unt-lost-found/
 │       ├── my_reports.py
 │       ├── confirmation.py
 │       ├── settings.py
-│       └── campus_map.py
+│       ├── campus_map.py
+│       └── admin.py          # Staff dashboard
 └── tests/
-    └── test_data.py          # 21 automated tests
+    └── test_data.py          # 31 automated tests
 ```
 
 ### How the code fits together
@@ -170,6 +188,10 @@ unt-lost-found/
   business rules can be tested with plain Python.
 - **Security:** passwords are hashed and salted, SQL queries use `?` placeholders to
   prevent SQL injection, and user-typed text is escaped before it's shown as HTML.
+- **Roles:** every account has a role. Sign-up always creates `student` accounts; only the
+  app itself creates the `admin` (staff) account, so nobody can make themselves an admin.
+- **Claims:** a claim is stored separately and changes nothing until staff approve it; then
+  both the found report and the claimer's lost report close.
 
 ## How matching works
 
@@ -193,9 +215,10 @@ reports, and resolved reports never match. Distances use the haversine formula.
 python -m unittest
 ```
 
-The 21 automated tests cover validation, every matching rule, distances and pins,
-search, sign-up and login (including wrong passwords and duplicate emails), saving,
-resolving and deleting reports, and upgrading an older database. They use a temporary
+The 31 automated tests cover validation, every matching rule, distances and pins,
+search, sign-up and login (including wrong passwords and duplicate emails), roles,
+claims and staff decisions, reported posts, expiry, saving, resolving and deleting
+reports, and upgrading an older database. They use a temporary
 database, so your data is never touched.
 
 ### Manual test cases
@@ -216,6 +239,25 @@ database, so your data is never touched.
 | 12 | Mark your own report resolved / delete it | Moves to Resolved / removed everywhere |
 | 13 | Open someone else's report | No resolve or delete buttons; claim instructions shown |
 | 14 | Close the browser, reopen and log in | Reports are still there |
+| 15 | Report a found item without a private detail | Error asks for one |
+| 16 | Press "This is mine!" and send a claim | Claim shows as Pending; reports stay open |
+| 17 | Staff approve the claim | Both reports close; claimer sees "Approved" + pickup steps |
+| 18 | Report a post, then staff remove it | Post disappears for students |
+| 19 | Open the Admin screen as a student | "Staff only" message |
+| 20 | Turn on Larger text / High contrast | Text grows / contrast increases on every screen |
+
+## Changes from usability testing
+
+Group 4 tested the app on December 1, 2026. Their feedback (paraphrased) led to these changes:
+
+| What testers raised | What we changed |
+|---|---|
+| Anyone could claim an item that isn't theirs | Private detail on found items, staff-approved claims, UNT ID at pickup |
+| Is there admin access? | Staff role and Admin Dashboard |
+| What are the steps to get my item? | Pickup steps and office hours after claiming and in My claims |
+| Who handles fake or inappropriate posts? | 🚩 Report this post, staff review, 60-day expiry |
+| Are there accessibility features? | Larger text, high contrast, photo descriptions, text-based statuses |
+| Our app looked less polished than other teams' | Green header on every screen, Inter font, softer cards |
 
 ## Design and development process
 
@@ -241,9 +283,8 @@ database, so your data is never touched.
 This is a class prototype. Before a real campus launch it would need:
 
 - **UNT single sign-on** (EUID) instead of separate passwords
-- **A staff dashboard** for campus lost-and-found desks to log turned-in items
-- **Claim verification** with hidden details known only to the owner
 - **In-app messaging** that keeps contact details private
+- **Screen-reader testing** with VoiceOver and NVDA, and a full WCAG 2.1 AA audit
 - **Email or push notifications** when the app is closed
 - **Photo-based matching** using image similarity
 - **A hosted database and photo storage.** Free Streamlit hosting resets local files
@@ -253,4 +294,6 @@ This is a class prototype. Before a real campus launch it would need:
 ## Acknowledgments
 
 - Building coordinates © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+- AI assistance (Claude) was used during implementation, testing and documentation, as
+  encouraged by our instructor. All design decisions were made and reviewed by the team.
 - Built for CSCE 3444, University of North Texas.

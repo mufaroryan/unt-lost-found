@@ -29,6 +29,10 @@ DEFAULTS = {
     "notify_matches": True,    # Settings toggles
     "notify_updates": True,
     "last_match_count": None,  # used to pop up "new match!" notices
+    "show_pickup": False,      # show pickup steps on the Confirmation screen?
+    "toast": None,             # a short notice to pop up after the next rerun
+    "large_text": False,       # Accessibility settings
+    "high_contrast": False,
 }
 
 
@@ -44,6 +48,10 @@ def init_state() -> None:
     for key, value in DEFAULTS.items():
         if key not in st.session_state:
             st.session_state[key] = value
+    # Streamlit forgets a toggle's value when you leave the screen it's on.
+    # Copying the value back into session_state each run makes it stick.
+    for key in ("notify_matches", "notify_updates", "large_text", "high_contrast"):
+        st.session_state[key] = st.session_state[key]
 
 
 def go(page: str, **values) -> None:
@@ -61,6 +69,17 @@ def go(page: str, **values) -> None:
 
 def current_user() -> dict:
     return st.session_state.user
+
+
+def is_admin() -> bool:
+    """True for the Lost & Found staff account."""
+    user = current_user()
+    return bool(user) and user.get("role") == "admin"
+
+
+def open_reports() -> list[Report]:
+    """Reports anyone can see in Browse and maps: active and not expired."""
+    return [report for report in db.all_reports() if report.is_open]
 
 
 def my_reports() -> list[Report]:

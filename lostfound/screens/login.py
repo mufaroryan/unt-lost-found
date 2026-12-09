@@ -47,6 +47,8 @@ def render() -> None:
     # Handy for class testing: log in without typing anything.
     if st.button(f"⚡ Try the demo account ({db.DEMO_EMAIL})"):
         go("home", user=db.check_login(db.DEMO_EMAIL, db.DEMO_PASSWORD))
+    if st.button(f"🛡️ Staff demo account ({db.ADMIN_EMAIL})"):
+        go("admin", user=db.check_login(db.ADMIN_EMAIL, db.ADMIN_PASSWORD))
 
     st.markdown('<p class="lf-footer">Class project for CSCE 3444 · not an official UNT service'
                 '<br>Help: studentservices@unt.edu</p>', unsafe_allow_html=True)

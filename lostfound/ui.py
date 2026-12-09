@@ -19,8 +19,8 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
-from .data import Report
-from .state import go
+from .data import PICKUP_STEPS, Report
+from .state import go, is_admin
 
 # UNT colors and the grays from the Figma wireframe
 GREEN = "#00853E"
@@ -33,6 +33,13 @@ BORDER = "#E2E4E8"
 
 CSS = f"""
 <style>
+/* ---------- Font: Inter, loaded from Google Fonts ---------- */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+.stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button,
+.stApp h1, .stApp h2, .stApp h3, .stApp li, .stApp summary {{
+    font-family: 'Inter', system-ui, -apple-system, sans-serif; }}
+.stApp {{ background: #F6F7F8; }}
+
 /* ---------- Hide Streamlit's own menu, header and footer ---------- */
 #MainMenu, footer {{ visibility: hidden; }}
 header[data-testid="stHeader"] {{ display: none; }}
@@ -54,7 +61,8 @@ h1, h2, h3 {{ color: {INK}; letter-spacing: -0.02em; }}
 button:focus-visible, input:focus-visible, textarea:focus-visible {{
     outline: 3px solid {GREEN_DARK} !important; outline-offset: 2px; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{
-    border-radius: 16px; background: white;
+    border-radius: 16px; background: white; border-color: {BORDER} !important;
+    box-shadow: 0 1px 3px rgba(16,24,40,.05);
     transition: box-shadow .2s ease, transform .2s ease; }}
 [data-testid="stVerticalBlockBorderWrapper"]:hover {{
     box-shadow: 0 6px 18px rgba(0,0,0,.08); }}
@@ -106,6 +114,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {{
 .lf-check {{ display: block; margin: 8px auto; animation: pop .5s ease; }}
 .lf-check path {{ stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw .5s .35s ease forwards; }}
 .lf-footer {{ text-align: center; color: {FAINT}; font-size: 12px; margin-top: 18px; }}
+.lf-removed {{ background: #FDECEC; color: #9B1C1C; }}
+.lf-expired {{ background: #FEF6E7; color: #8A5A00; }}
+.lf-pending {{ background: #FEF6E7; color: #8A5A00; }}
+.lf-approved {{ background: {GREEN_LIGHT}; color: {GREEN_DARK}; }}
+.lf-rejected {{ background: #FDECEC; color: #9B1C1C; }}
+.lf-private {{ background: #FFF8E6; border: 1px dashed #D9A400; border-radius: 12px;
+    padding: 10px 14px; font-size: 14px; color: {INK}; margin: 6px 0 12px; }}
+
+/* ---------- Green header on every screen ---------- */
+.lf-header {{ background: linear-gradient(135deg, {GREEN}, {GREEN_DARK}); color: white;
+    border-radius: 22px; padding: 18px 20px; margin: 2px 0 16px; animation: fadeUp .3s ease;
+    box-shadow: 0 8px 20px rgba(0,107,50,.18); }}
+.lf-header h1 {{ color: white !important; font-size: 26px !important; font-weight: 800;
+    margin: 0; padding: 0 !important; line-height: 1.2; }}
+.lf-header p {{ color: #d6f0e0; margin: 4px 0 0; font-size: 14px; }}
+.lf-header .lf-eyebrow {{ color: #bfe8cf; }}
+.lf-steps {{ margin: 6px 0 0 18px; padding: 0; }}
+.lf-steps li {{ margin: 4px 0; }}
 
 /* ---------- Bottom tab bar (like a phone app) ---------- */
 .st-key-tabbar {{ position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
@@ -121,19 +147,48 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {{
 """
 
 
+# Extra rules switched on from Settings → Accessibility.
+LARGE_TEXT_CSS = """<style>
+.stApp p, .stApp label, .stApp li, .stApp input, .stApp textarea, .stApp button p {
+    font-size: 1.18rem !important; line-height: 1.55 !important; }
+.lf-meta, .lf-info, .lf-private { font-size: 16px !important; }
+.lf-header h1 { font-size: 30px !important; }
+</style>"""
+
+HIGH_CONTRAST_CSS = f"""<style>
+.stApp {{ background: #FFFFFF !important; }}
+.stApp p, .stApp label, .stApp li, .lf-meta, .lf-title, .lf-empty b {{ color: #000000 !important; }}
+.lf-header {{ background: #004D24 !important; box-shadow: none; }}
+.lf-header p, .lf-header .lf-eyebrow {{ color: #FFFFFF !important; }}
+.lf-badge {{ border: 1.5px solid currentColor; }}
+[data-testid="stVerticalBlockBorderWrapper"] {{ border: 2px solid #000000 !important; }}
+.stButton > button, .stFormSubmitButton > button {{ border: 2px solid #000000 !important; }}
+.lf-info {{ background: #FFFFFF; border: 2px solid {GREEN_DARK}; }}
+</style>"""
+
+
 def inject_css() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
+    if st.session_state.get("large_text"):
+        st.markdown(LARGE_TEXT_CSS, unsafe_allow_html=True)
+    if st.session_state.get("high_contrast"):
+        st.markdown(HIGH_CONTRAST_CSS, unsafe_allow_html=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Small building blocks
 # ─────────────────────────────────────────────────────────────────────────────
 
-def page_title(title: str, back_to: str | None = None) -> None:
-    """Screen title, with a '← Back' button if back_to is given."""
+def page_title(title: str, back_to: str | None = None, subtitle: str = "") -> None:
+    """The green header every screen starts with (plus '← Back' if back_to is given).
+
+    The title is a real <h1>, so screen readers announce it as the page heading.
+    """
     if back_to and st.button("← Back", key="back"):
         go(back_to)
-    st.title(title)
+    sub = f"<p>{subtitle}</p>" if subtitle else ""
+    st.markdown(f'<div class="lf-header"><p class="lf-eyebrow">UNT Lost &amp; Found</p>'
+                f'<h1>{title}</h1>{sub}</div>', unsafe_allow_html=True)
 
 
 def info_box(html_text: str) -> None:
@@ -148,11 +203,27 @@ def empty_state(icon: str, title: str, subtitle: str = "") -> None:
 
 
 def badges(report: Report, show_status: bool = True) -> str:
-    """HTML for the colored LOST/FOUND (and ACTIVE/RESOLVED) labels."""
+    """HTML for the colored LOST/FOUND (and ACTIVE/RESOLVED/EXPIRED) labels.
+
+    Every label is written out in words, so the meaning never depends on color alone.
+    """
     html = f'<span class="lf-badge lf-{report.kind.lower()}">{report.kind}</span>'
     if show_status:
-        html += f'<span class="lf-badge lf-{report.status.lower()}">{report.status}</span>'
+        status = "Expired" if report.is_expired() else report.status
+        html += f'<span class="lf-badge lf-{status.lower()}">{status}</span>'
     return html
+
+
+def status_badge(status: str) -> str:
+    """Label for a claim's status: Pending, Approved or Rejected."""
+    return f'<span class="lf-badge lf-{status.lower()}">{status}</span>'
+
+
+def pickup_steps() -> None:
+    """The three steps for collecting an item from the Lost & Found office."""
+    items = "".join(f"<li>{step}</li>" for step in PICKUP_STEPS)
+    st.markdown(f'<div class="lf-info"><b>How to pick up your item</b>'
+                f'<ol class="lf-steps">{items}</ol></div>', unsafe_allow_html=True)
 
 
 def photo_url(photo: bytes) -> str:
@@ -164,8 +235,10 @@ def photo_url(photo: bytes) -> str:
 def thumbnail(report: Report) -> str:
     """Small square picture: the photo if there is one, otherwise the category emoji."""
     if report.photo:
-        return f'<div class="lf-thumb"><img src="{photo_url(report.photo)}" alt=""></div>'
-    return f'<div class="lf-thumb">{report.icon}</div>'
+        alt = escape(f"Photo of {report.name}", quote=True)
+        return f'<div class="lf-thumb"><img src="{photo_url(report.photo)}" alt="{alt}"></div>'
+    label = escape(f"{report.category} icon", quote=True)
+    return f'<div class="lf-thumb" role="img" aria-label="{label}">{report.icon}</div>'
 
 
 def item_card(report: Report, key: str, show_status: bool = False) -> None:
@@ -242,6 +315,15 @@ TABS = [  # (page key, button text)
     ("settings", "👤 Profile"),
 ]
 
+# Staff see an Admin tab in place of "Mine".
+ADMIN_TABS = [
+    ("home", "🏠 Home"),
+    ("browse", "🔍 Browse"),
+    ("report_lost", "➕ Report"),
+    ("admin", "🛡️ Admin"),
+    ("settings", "👤 Profile"),
+]
+
 
 def tab_bar(current_page: str) -> None:
     """Five buttons stuck to the bottom of the screen.
@@ -249,9 +331,10 @@ def tab_bar(current_page: str) -> None:
     st.container(key="tabbar") gives this block the CSS class 'st-key-tabbar',
     which the CSS above uses to pin it to the bottom.
     """
+    tabs = ADMIN_TABS if is_admin() else TABS
     with st.container(key="tabbar"):
-        columns = st.columns(len(TABS))
-        for column, (page, label) in zip(columns, TABS):
+        columns = st.columns(len(tabs))
+        for column, (page, label) in zip(columns, tabs):
             is_current = current_page == page or (page == "report_lost"
                                                   and current_page == "report_found")
             if column.button(label, key=f"tab-{page}",

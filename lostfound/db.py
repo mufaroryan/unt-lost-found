@@ -21,7 +21,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date
 
-from .data import Report, new_report_id, sample_reports
+from .data import Claim, Flag, Report, new_report_id, sample_reports
 
 # Where the database file lives. Tests change this to a temporary file.
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -31,6 +31,11 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEMO_EMAIL = "demo@my.unt.edu"
 DEMO_PASSWORD = "eagle2026"
 DEMO_NAME = "Taylor Eagle"
+
+# A ready-made STAFF account (role "admin") for the Lost & Found office.
+ADMIN_EMAIL = "staff@unt.edu"
+ADMIN_PASSWORD = "staff2026"
+ADMIN_NAME = "Lost & Found Staff"
 
 
 @contextmanager
@@ -61,7 +66,8 @@ CREATE TABLE IF NOT EXISTS users (
     email         TEXT PRIMARY KEY,
     name          TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    salt          TEXT NOT NULL
+    salt          TEXT NOT NULL,
+    role          TEXT DEFAULT 'student'   -- 'student' or 'admin'
 );
 
 CREATE TABLE IF NOT EXISTS reports (
@@ -79,7 +85,30 @@ CREATE TABLE IF NOT EXISTS reports (
     photo       BLOB,               -- the image file's bytes (or NULL)
     lat         REAL,               -- exact pin (or NULL)
     lon         REAL,
+    secret      TEXT DEFAULT '',    -- found items: private detail for checking claims
     created_at  TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- "This is mine!" claims, checked by staff before an item is handed over.
+CREATE TABLE IF NOT EXISTS claims (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id      TEXT NOT NULL,     -- the FOUND report being claimed
+    claimer        TEXT NOT NULL,     -- email of the person claiming it
+    answer         TEXT NOT NULL,     -- the private detail they described
+    lost_report_id TEXT DEFAULT '',   -- their own lost report, if any
+    status         TEXT DEFAULT 'Pending',
+    created_at     TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- "Report this post" complaints, for staff to review.
+CREATE TABLE IF NOT EXISTS flags (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id  TEXT NOT NULL,
+    reporter   TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    note       TEXT DEFAULT '',
+    status     TEXT DEFAULT 'Open',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Pairs a user marked as "Not a match", so we stop suggesting them.
@@ -92,20 +121,30 @@ CREATE TABLE IF NOT EXISTS hidden_matches (
 """
 
 
+def add_missing_column(conn, table: str, column: str, definition: str) -> None:
+    """Upgrade a database made by an older version of the app."""
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_db() -> None:
     """Create the tables if needed. On the very first run, add demo data."""
     with connect() as conn:
         conn.executescript(SCHEMA)
-        # Databases made by an older version have no lat/lon columns: add them.
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(reports)")}
-        for column in ("lat", "lon"):
-            if column not in columns:
-                conn.execute(f"ALTER TABLE reports ADD COLUMN {column} REAL")
+        add_missing_column(conn, "reports", "lat", "REAL")
+        add_missing_column(conn, "reports", "lon", "REAL")
+        add_missing_column(conn, "reports", "secret", "TEXT DEFAULT ''")
+        add_missing_column(conn, "users", "role", "TEXT DEFAULT 'student'")
         is_empty = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+        has_admin = conn.execute(
+            "SELECT 1 FROM users WHERE role = 'admin'").fetchone() is not None
     if is_empty:
         create_user(DEMO_NAME, DEMO_EMAIL, DEMO_PASSWORD)
         for report in sample_reports(DEMO_EMAIL):
             add_report(report)
+    if not has_admin:
+        create_user(ADMIN_NAME, ADMIN_EMAIL, ADMIN_PASSWORD, role="admin")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -122,21 +161,26 @@ def hash_password(password: str, salt: str) -> str:
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 200_000).hex()
 
 
-def create_user(name: str, email: str, password: str) -> str | None:
-    """Save a new account. Returns an error message, or None if it worked."""
+def create_user(name: str, email: str, password: str, role: str = "student") -> str | None:
+    """Save a new account. Returns an error message, or None if it worked.
+
+    Sign-up always makes 'student' accounts. Only init_db() creates the staff
+    ('admin') account, so nobody can make themselves an admin.
+    """
     email = email.strip().lower()
     salt = secrets.token_hex(16)
     try:
         with connect() as conn:
-            conn.execute("INSERT INTO users VALUES (?, ?, ?, ?)",
-                         (email, name.strip(), hash_password(password, salt), salt))
+            conn.execute(
+                "INSERT INTO users (email, name, password_hash, salt, role) VALUES (?, ?, ?, ?, ?)",
+                (email, name.strip(), hash_password(password, salt), salt, role))
     except sqlite3.IntegrityError:          # the email is already in the table
         return "An account with that email already exists. Try logging in."
     return None
 
 
 def check_login(email: str, password: str) -> dict | None:
-    """Return {'name', 'email'} if the email + password are right, else None."""
+    """Return {'name', 'email', 'role'} if the email + password are right, else None."""
     email = email.strip().lower()
     with connect() as conn:
         row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -145,7 +189,7 @@ def check_login(email: str, password: str) -> dict | None:
     typed_hash = hash_password(password, row["salt"])
     if not hmac.compare_digest(typed_hash, row["password_hash"]):   # safe comparison
         return None
-    return {"name": row["name"], "email": row["email"]}
+    return {"name": row["name"], "email": row["email"], "role": row["role"] or "student"}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -159,7 +203,7 @@ def row_to_report(row: sqlite3.Row) -> Report:
         description=row["description"], location=row["location"],
         when=date.fromisoformat(row["when_date"]), spot=row["spot"] or "",
         time=row["time"] or "", owner=row["owner"], status=row["status"],
-        photo=row["photo"], lat=row["lat"], lon=row["lon"],
+        photo=row["photo"], lat=row["lat"], lon=row["lon"], secret=row["secret"] or "",
     )
 
 
@@ -184,17 +228,18 @@ def add_report(report: Report) -> Report:
             report.id = new_report_id()
         conn.execute(
             """INSERT INTO reports (id, name, kind, category, description, location, spot,
-                                    when_date, time, owner, status, photo, lat, lon)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                    when_date, time, owner, status, photo, lat, lon, secret)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (report.id, report.name, report.kind, report.category, report.description,
              report.location, report.spot, report.when.isoformat(), report.time,
-             report.owner, report.status, report.photo, report.lat, report.lon),
+             report.owner, report.status, report.photo, report.lat, report.lon,
+             report.secret),
         )
     return report
 
 
 def set_status(report_ids: list[str], status: str) -> None:
-    """Mark one or more reports 'Active' or 'Resolved'."""
+    """Mark one or more reports 'Active', 'Resolved' or 'Removed'."""
     with connect() as conn:
         conn.executemany("UPDATE reports SET status = ? WHERE id = ?",
                          [(status, rid) for rid in report_ids])
@@ -220,3 +265,93 @@ def hidden_matches(user_email: str) -> set[tuple[str, str]]:
         rows = conn.execute("SELECT report_id, other_id FROM hidden_matches WHERE user_email = ?",
                             (user_email,)).fetchall()
     return {(row["report_id"], row["other_id"]) for row in rows}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Claims ("This is mine!") — checked by staff before pickup
+# ─────────────────────────────────────────────────────────────────────────────
+
+def row_to_claim(row: sqlite3.Row) -> Claim:
+    return Claim(id=row["id"], report_id=row["report_id"], claimer=row["claimer"],
+                 answer=row["answer"], lost_report_id=row["lost_report_id"] or "",
+                 status=row["status"], created_at=row["created_at"])
+
+
+def create_claim(report_id: str, claimer: str, answer: str,
+                 lost_report_id: str = "") -> str | None:
+    """Save a claim. Returns an error message, or None if it worked."""
+    with connect() as conn:
+        already = conn.execute(
+            "SELECT 1 FROM claims WHERE report_id = ? AND claimer = ? AND status = 'Pending'",
+            (report_id, claimer)).fetchone()
+        if already:
+            return "You already have a claim on this item waiting for staff review."
+        conn.execute(
+            "INSERT INTO claims (report_id, claimer, answer, lost_report_id) VALUES (?, ?, ?, ?)",
+            (report_id, claimer, answer.strip(), lost_report_id))
+    return None
+
+
+def claims(status: str | None = None, claimer: str | None = None,
+           report_id: str | None = None) -> list[Claim]:
+    """Claims filtered by any of: status, who made them, which report. Newest first."""
+    sql, values = "SELECT * FROM claims WHERE 1 = 1", []
+    for column, value in (("status", status), ("claimer", claimer), ("report_id", report_id)):
+        if value is not None:
+            sql += f" AND {column} = ?"
+            values.append(value)
+    with connect() as conn:
+        rows = conn.execute(sql + " ORDER BY id DESC", values).fetchall()
+    return [row_to_claim(row) for row in rows]
+
+
+def decide_claim(claim_id: int, approve: bool) -> None:
+    """Staff decision. Approving closes the found report (and the claimer's lost
+    report), and rejects any other pending claims on the same item."""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+        if row is None:
+            return
+        if not approve:
+            conn.execute("UPDATE claims SET status = 'Rejected' WHERE id = ?", (claim_id,))
+            return
+        conn.execute("UPDATE claims SET status = 'Approved' WHERE id = ?", (claim_id,))
+        conn.execute("UPDATE claims SET status = 'Rejected' "
+                     "WHERE report_id = ? AND id != ? AND status = 'Pending'",
+                     (row["report_id"], claim_id))
+        conn.execute("UPDATE reports SET status = 'Resolved' WHERE id IN (?, ?)",
+                     (row["report_id"], row["lost_report_id"] or ""))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Flags ("Report this post") — reviewed by staff
+# ─────────────────────────────────────────────────────────────────────────────
+
+def flag_report(report_id: str, reporter: str, reason: str, note: str = "") -> str | None:
+    """Save a complaint about a post. Returns an error message, or None."""
+    with connect() as conn:
+        already = conn.execute(
+            "SELECT 1 FROM flags WHERE report_id = ? AND reporter = ? AND status = 'Open'",
+            (report_id, reporter)).fetchone()
+        if already:
+            return "You've already reported this post. Staff will review it."
+        conn.execute("INSERT INTO flags (report_id, reporter, reason, note) VALUES (?, ?, ?, ?)",
+                     (report_id, reporter, reason, note.strip()))
+    return None
+
+
+def open_flags() -> list[Flag]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM flags WHERE status = 'Open' ORDER BY id DESC").fetchall()
+    return [Flag(id=r["id"], report_id=r["report_id"], reporter=r["reporter"],
+                 reason=r["reason"], note=r["note"] or "", status=r["status"],
+                 created_at=r["created_at"]) for r in rows]
+
+
+def resolve_flags(report_id: str, remove_post: bool) -> None:
+    """Staff decision on every open flag for one post: remove the post, or dismiss."""
+    with connect() as conn:
+        conn.execute("UPDATE flags SET status = ? WHERE report_id = ? AND status = 'Open'",
+                     ("Removed" if remove_post else "Dismissed", report_id))
+        if remove_post:
+            conn.execute("UPDATE reports SET status = 'Removed' WHERE id = ?", (report_id,))

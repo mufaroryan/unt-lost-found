@@ -12,15 +12,20 @@ from __future__ import annotations
 
 import streamlit as st
 
-from lostfound.screens import (browse, campus_map, confirmation, create_account, home,
+from lostfound.screens import (admin, browse, campus_map, confirmation, create_account, home,
                                item_details, login, matches, my_reports, report, settings)
 from lostfound.state import init_state
 from lostfound.ui import inject_css, tab_bar
 
 # This must be the first Streamlit command.
 st.set_page_config(page_title="UNT Lost & Found", page_icon="📦", layout="centered")
+init_state()      # first, so the CSS can read the accessibility settings
 inject_css()
-init_state()
+
+# A notice saved by the previous screen (e.g. "Claim approved") pops up once.
+if st.session_state.toast:
+    st.toast(st.session_state.toast, icon="✅")
+    st.session_state.toast = None
 
 # Page name -> the function that draws it.
 # "lambda:" makes a tiny function, so report.render("Lost") only runs when chosen.
@@ -35,6 +40,7 @@ SCREENS = {
     "confirmation": confirmation.render,
     "settings": settings.render,
     "map": campus_map.render,
+    "admin": admin.render,
 }
 
 page = st.session_state.page

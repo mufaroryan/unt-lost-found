@@ -23,9 +23,9 @@ def render() -> None:
         category = st.selectbox("Category", ["All"] + CATEGORIES)
         show_resolved = st.checkbox("Include resolved items")
 
-    reports = db.all_reports()
-    if not show_resolved:
-        reports = [r for r in reports if r.status == "Active"]
+    # Removed and expired posts never show here; resolved ones only if asked for.
+    reports = [r for r in db.all_reports()
+               if r.is_open or (show_resolved and r.status == "Resolved")]
     results = search(reports, query, kind, category)
 
     st.caption(f"{len(results)} item{'s' if len(results) != 1 else ''} found")

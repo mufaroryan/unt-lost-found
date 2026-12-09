@@ -2,3 +2,4 @@
 __pycache__/
 *.pyc
 lostfound.db
+.DS_Store

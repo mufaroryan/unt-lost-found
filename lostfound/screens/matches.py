@@ -4,6 +4,9 @@ Screen 8 — Possible Matches.   Owner: Raul Karki
 Pick one of YOUR active reports and see reports of the opposite kind
 (lost <-> found) that might be the same item, best match first.
 The score comes from data.match_score().
+
+"This is mine!" opens a claim (dialogs.claim_dialog) that staff must approve,
+so nobody can close a report just by pressing a button.
 """
 
 from __future__ import annotations
@@ -14,23 +17,9 @@ import streamlit as st
 
 from .. import db
 from ..data import describe_distance, distance_m
-from ..state import current_user, go, matches_for, my_reports
+from ..dialogs import claim_dialog
+from ..state import current_user, matches_for, my_reports
 from ..ui import empty_state, page_title, report_map, thumbnail
-
-
-@st.dialog("Is this your item?")
-def confirm_match(mine, other) -> None:
-    st.write(f"This will mark **{mine.name}** and the matching {other.kind.lower()} report as "
-             "resolved.")
-    yes, cancel = st.columns(2)
-    if yes.button("Yes, it's mine!", type="primary"):
-        db.set_status([mine.id, other.id], "Resolved")
-        go("confirmation", last_report_id=mine.id, celebrate=True,
-           message={"title": "Match Confirmed!",
-                    "text": "Pick up your item at the Lost & Found office (Union 368, "
-                            f"Mon–Fri 8AM–5PM). Bring your UNT ID and report {other.id}."})
-    if cancel.button("Cancel"):
-        st.rerun()
 
 
 def score_label(score: int) -> str:
@@ -44,7 +33,7 @@ def score_label(score: int) -> str:
 def render() -> None:
     page_title("Possible Matches")
 
-    active = [r for r in my_reports() if r.status == "Active"]
+    active = [r for r in my_reports() if r.is_open]
     if not active:
         empty_state("🔀", "Nothing to match yet", "Report a lost or found item first.")
         return
@@ -83,8 +72,17 @@ def render() -> None:
                     report_map([mine, other], zoom=17)
                     st.caption("🔴 Lost   🔵 Found")
             yes, no = st.columns(2)
-            if yes.button("✓ This is mine!", key=f"yes-{other.id}", type="primary"):
-                confirm_match(mine, other)
+            if mine.kind == "Lost":
+                # A claim goes to staff for checking; it doesn't close anything by itself.
+                pending = db.claims(status="Pending", claimer=current_user()["email"],
+                                    report_id=other.id)
+                if pending:
+                    yes.markdown("⏳ **Claim under review**")
+                elif yes.button("🙋 This is mine!", key=f"yes-{other.id}", type="primary"):
+                    claim_dialog(other, lost_report_id=mine.id)
+            else:
+                yes.caption("The owner can claim this. Please turn the item in at the "
+                            "Lost & Found office.")
             if no.button("Not a match", key=f"no-{other.id}"):
                 db.hide_match(current_user()["email"], mine.id, other.id)
                 st.toast("Hidden. We won't suggest that one again.", icon="👍")

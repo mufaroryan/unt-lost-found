@@ -39,6 +39,17 @@ class ValidationTests(unittest.TestCase):
         self.assertIsNone(data.validate_password("longenough"))
         self.assertIsNotNone(data.validate_password("longenough", "different1"))
 
+    def test_found_items_need_a_private_detail(self):
+        self.assertIsNotNone(data.validate_report("Keys", "silver", "Kerr Hall", "",
+                                                  kind="Found", secret=""))
+        self.assertIsNone(data.validate_report("Keys", "silver", "Kerr Hall", "",
+                                               kind="Found", secret="Red keychain"))
+        self.assertIsNone(data.validate_report("Keys", "silver", "Kerr Hall", "", kind="Lost"))
+
+    def test_claim_answer(self):
+        self.assertIsNotNone(data.validate_claim_answer("mine"))
+        self.assertIsNone(data.validate_claim_answer("My initials are inside the case"))
+
     def test_report(self):
         self.assertIsNone(data.validate_report("Keys", "silver", "Kerr Hall", ""))
         self.assertIsNotNone(data.validate_report(" ", "silver", "Kerr Hall", ""))
@@ -83,6 +94,24 @@ class MatchingTests(unittest.TestCase):
         self.assertTrue(all("willis" in r.where.lower() for r in data.search(reports, "willis")))
         self.assertTrue(all(r.kind == "Lost" for r in data.search(reports, kind="Lost")))
         self.assertEqual(data.search(reports, "zzzz"), [])
+
+
+class ExpiryTests(unittest.TestCase):
+    def test_old_reports_expire_and_stop_matching(self):
+        old = make_report("Lost", when=date.today() - timedelta(days=data.EXPIRY_DAYS + 1))
+        self.assertTrue(old.is_expired())
+        self.assertFalse(old.is_open)
+        self.assertEqual(data.match_score(old, make_report("Found")), 0)
+
+    def test_recent_and_resolved_reports_do_not_expire(self):
+        self.assertFalse(make_report("Lost").is_expired())
+        resolved = make_report("Lost", status="Resolved",
+                               when=date.today() - timedelta(days=365))
+        self.assertFalse(resolved.is_expired())
+
+    def test_removed_reports_never_match(self):
+        self.assertEqual(data.match_score(make_report("Lost"),
+                                          make_report("Found", status="Removed")), 0)
 
 
 class PinTests(unittest.TestCase):
@@ -175,9 +204,59 @@ class DatabaseTests(unittest.TestCase):
             conn.execute("""CREATE TABLE reports (id TEXT PRIMARY KEY, name TEXT, kind TEXT,
                 category TEXT, description TEXT, location TEXT, spot TEXT, when_date TEXT,
                 time TEXT, owner TEXT, status TEXT, photo BLOB, created_at TEXT)""")
-        db.init_db()                                                # should add the columns
+            conn.execute("DROP TABLE users")
+            conn.execute("""CREATE TABLE users (email TEXT PRIMARY KEY, name TEXT,
+                password_hash TEXT, salt TEXT)""")
+        db.init_db()                       # should add the columns and the staff account
         db.add_report(make_report("Lost", id="OLD-1", owner="x@unt.edu", lat=1.0, lon=2.0))
         self.assertEqual(db.get_report("OLD-1").lat, 1.0)
+        self.assertEqual(db.check_login(db.ADMIN_EMAIL, db.ADMIN_PASSWORD)["role"], "admin")
+
+    def test_staff_account_and_roles(self):
+        staff = db.check_login(db.ADMIN_EMAIL, db.ADMIN_PASSWORD)
+        self.assertEqual(staff["role"], "admin")
+        self.assertEqual(db.check_login(db.DEMO_EMAIL, db.DEMO_PASSWORD)["role"], "student")
+        db.create_user("New", "new@my.unt.edu", "password1")       # sign-up is always student
+        self.assertEqual(db.check_login("new@my.unt.edu", "password1")["role"], "student")
+
+    def test_private_detail_is_saved(self):
+        self.assertEqual(db.get_report("UNT-10001").secret,
+                         "Initials T.E. written inside the case")
+
+    def test_claim_needs_staff_approval(self):
+        self.assertIsNone(db.create_claim("UNT-10001", db.DEMO_EMAIL,
+                                          "My initials T.E. are inside the case", "UNT-20001"))
+        # The claim alone closes nothing
+        self.assertEqual(db.get_report("UNT-10001").status, "Active")
+        # A second pending claim by the same person is refused
+        self.assertIsNotNone(db.create_claim("UNT-10001", db.DEMO_EMAIL, "again again"))
+        # Someone else also claims it
+        db.create_claim("UNT-10001", "other@my.unt.edu", "It has a blue sticker")
+        mine = db.claims(claimer=db.DEMO_EMAIL)[0]
+        db.decide_claim(mine.id, approve=True)
+        self.assertEqual(db.claims(claimer=db.DEMO_EMAIL)[0].status, "Approved")
+        self.assertEqual(db.claims(claimer="other@my.unt.edu")[0].status, "Rejected")
+        self.assertEqual(db.get_report("UNT-10001").status, "Resolved")
+        self.assertEqual(db.get_report("UNT-20001").status, "Resolved")   # their lost report
+
+    def test_rejected_claim_leaves_item_open(self):
+        db.create_claim("UNT-10003", "x@unt.edu", "It's a brown wallet I think")
+        claim = db.claims(status="Pending")[0]
+        db.decide_claim(claim.id, approve=False)
+        self.assertEqual(db.claims(claimer="x@unt.edu")[0].status, "Rejected")
+        self.assertEqual(db.get_report("UNT-10003").status, "Active")
+
+    def test_flags(self):
+        self.assertIsNone(db.flag_report("UNT-10006", "a@unt.edu", "Fake or spam report"))
+        self.assertIsNotNone(db.flag_report("UNT-10006", "a@unt.edu", "Fake or spam report"))
+        db.flag_report("UNT-10006", "b@unt.edu", "Duplicate report", "posted twice")
+        self.assertEqual(len(db.open_flags()), 2)
+        db.resolve_flags("UNT-10006", remove_post=False)              # staff keep the post
+        self.assertEqual(db.open_flags(), [])
+        self.assertEqual(db.get_report("UNT-10006").status, "Active")
+        db.flag_report("UNT-10006", "c@unt.edu", "Offensive or inappropriate")
+        db.resolve_flags("UNT-10006", remove_post=True)               # staff remove it
+        self.assertEqual(db.get_report("UNT-10006").status, "Removed")
 
     def test_hidden_matches(self):
         db.hide_match("a@unt.edu", "R1", "R2")

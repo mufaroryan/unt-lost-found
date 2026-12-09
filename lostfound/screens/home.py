@@ -15,7 +15,7 @@ import streamlit as st
 
 from .. import db
 from ..data import CATEGORIES
-from ..state import current_user, go, matches_for, my_reports
+from ..state import current_user, go, is_admin, matches_for, my_reports
 from ..ui import GREEN, item_card, report_map
 
 
@@ -29,7 +29,7 @@ def greeting() -> str:
 
 
 def count_my_matches() -> int:
-    active = [r for r in my_reports() if r.status == "Active"]
+    active = [r for r in my_reports() if r.is_open]
     return sum(len(matches_for(report)) for report in active)
 
 
@@ -93,6 +93,13 @@ def render() -> None:
     if right.button("📦 I found something"):
         go("report_found")
 
+    # Staff get a shortcut to anything waiting for them.
+    if is_admin():
+        waiting = len(db.claims(status="Pending")) + len(db.open_flags())
+        if waiting and st.button(f"🛡️ {waiting} item{'s' if waiting != 1 else ''} "
+                                 "waiting for staff review", type="primary"):
+            go("admin")
+
     match_count = count_my_matches()
     if match_count:
         if st.button(f"🔀 You have {match_count} possible match"
@@ -101,7 +108,7 @@ def render() -> None:
 
     # Recent items reported by OTHER students
     email = current_user()["email"]
-    active = [r for r in db.all_reports() if r.status == "Active"]
+    active = [r for r in db.all_reports() if r.is_open]
     others = [r for r in active if r.owner != email]
     st.subheader("Recently on campus")
     for report in others[:3]:

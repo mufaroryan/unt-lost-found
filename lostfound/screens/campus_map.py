@@ -19,7 +19,7 @@ def render() -> None:
     page_title("Campus Map", back_to="home")
 
     kind = st.radio("Show", ["All", "Lost", "Found"], horizontal=True)
-    reports = [r for r in db.all_reports() if r.status == "Active"]
+    reports = [r for r in db.all_reports() if r.is_open]   # active, not expired
     if kind != "All":
         reports = [r for r in reports if r.kind == kind]
 
